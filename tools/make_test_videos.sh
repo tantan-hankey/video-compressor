@@ -21,7 +21,7 @@ rm tmp.mp4
 ff -f lavfi -i "testsrc2=s=640x360:r=30:d=2" -c:v libx264 -pix_fmt yuv420p -b:v 3M small_noaudio.mp4
 
 # HDR（HLG、10ビット）。左半分が赤、右半分が灰色で、少しざらつきを足す
-ff -f lavfi -i "color=0xC02020:s=640x720:r=30:d=1[l];color=0x808080:s=640x720:r=30:d=1[r];[l][r]hstack,format=gbrp10le,scale=out_color_matrix=bt2020nc:out_range=tv,format=yuv420p10le,noise=alls=6:allf=t" -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -b:v 10M -tag:v hvc1 \
+ff -f lavfi -i "color=0xC02020:s=640x720:r=30:d=1[l];color=0x808080:s=640x720:r=30:d=1[r];[l][r]hstack,format=gbrp10le,scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le,noise=alls=6:allf=t" -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -b:v 10M -tag:v hvc1 \
   -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc \
   -x265-params "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" hdr_hlg.mp4
 
