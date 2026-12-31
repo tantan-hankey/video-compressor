@@ -1,9 +1,12 @@
 package local.videocompressor
 
+import android.graphics.Color
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -37,6 +40,11 @@ class CompressTest {
     private val resolver = context.contentResolver
     private val saved = mutableListOf<Uri>()
 
+    /** 仮想スマホ専用の読み取り部品は HDR（10ビット）で落ちるので、使わない */
+    private val decoders = MediaCodecSelector { mime, secure, tunneling ->
+        MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling).filterNot { "goldfish" in it.name }
+    }
+
     private fun source(name: String) = File(context.filesDir, name).apply {
         testAssets.open(name).use { input -> outputStream().use { input.copyTo(it) } }
     }
@@ -48,7 +56,7 @@ class CompressTest {
         val hashBefore = hash(file)
         val steps = mutableListOf<CompressStep>()
         val uri = Uri.fromFile(file)
-        val result = VideoCompressor(context).compress(uri, MediaProbe(context).read(uri), preset) { steps += it }
+        val result = VideoCompressor(context, decoders).compress(uri, MediaProbe(context).read(uri), preset) { steps += it }
         saved += result.uri
         Log.i("CompressTest", "$name\n${result.report()}")
         assertEquals("元の動画は変わらない", hashBefore, hash(file))
@@ -101,11 +109,22 @@ class CompressTest {
         assertFalse(r.after.hasAudio)
     }
 
-    /** HDRでも最後までできる */
+    /** HDR：最後までできて、色が崩れない（左半分が赤、右半分が灰色の動画） */
     @Test fun hdr() {
         val r = compress("hdr_hlg.mp4", Preset.CLEAN)
         assertEquals(Hdr.HLG, r.before.hdr)
         assertEquals(1280 to 720, r.after.width to r.after.height)
+        val frame = MediaMetadataRetriever().run {
+            setDataSource(context, r.uri)
+            getFrameAtTime(500_000)!!.also { release() }
+        }
+        val red = frame.getPixel(320, 360)
+        val gray = frame.getPixel(960, 360)
+        Log.i("CompressTest", "HDR→${r.after.hdr} 赤=${Integer.toHexString(red)} 灰=${Integer.toHexString(gray)}")
+        assertTrue("赤が赤に見える", Color.red(red) > 120 && Color.red(red) > 2 * maxOf(Color.green(red), Color.blue(red)))
+        val levels = listOf(Color.red(gray), Color.green(gray), Color.blue(gray))
+        assertTrue("灰色に色がつかない", levels.max() - levels.min() <= 12)
+        assertTrue("暗すぎず、白飛びもしない", levels.average() in 70.0..210.0)
     }
 
     /** 壊れた動画は日本語の理由つきで失敗し、何も残らない */

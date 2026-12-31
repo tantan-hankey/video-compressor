@@ -7,8 +7,12 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.Clock
 import androidx.media3.effect.Presentation
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultAssetLoaderFactory
+import androidx.media3.transformer.DefaultDecoderFactory
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -65,7 +69,11 @@ sealed interface CompressStep {
  * 動画を1本圧縮して、別の動画として保存する。画面には依らないので、
  * 後で「裏で順番に圧縮」を作るときもそのまま使える。
  */
-class VideoCompressor(private val context: Context) {
+class VideoCompressor(
+    private val context: Context,
+    /** 元の動画を読み取る部品（デコーダー）の選び方。テストで差し替えるためのもの */
+    private val decoderSelector: MediaCodecSelector = MediaCodecSelector.DEFAULT,
+) {
     private val probe = MediaProbe(context)
     private val store = OutputStore(context)
 
@@ -176,7 +184,12 @@ class VideoCompressor(private val context: Context) {
                     .build(),
             )
             .build()
+        val decoderFactory = DefaultDecoderFactory.Builder(context)
+            .setMediaCodecSelector(decoderSelector)
+            .setEnableDecoderFallback(true)
+            .build()
         val transformer = Transformer.Builder(context)
+            .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoderFactory, Clock.DEFAULT, null))
             .setVideoMimeType(attempt.mime)
             .setEncoderFactory(encoderFactory)
             .setMaxDelayBetweenMuxerSamplesMs(STALL_LIMIT_MS)
