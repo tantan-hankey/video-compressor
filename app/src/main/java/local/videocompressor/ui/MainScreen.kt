@@ -67,10 +67,10 @@ fun MainScreen(model: MainViewModel) {
     val pick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.VideoOnly)) }
 
     Surface(Modifier.fillMaxSize()) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.verticalScroll(rememberScrollState())) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.safeDrawingPadding().verticalScroll(rememberScrollState())) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.safeDrawingPadding().widthIn(max = 640.dp).fillMaxWidth().padding(16.dp),
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(16.dp),
             ) {
                 Text("動画圧縮", style = MaterialTheme.typography.headlineMedium)
                 val working = state.working

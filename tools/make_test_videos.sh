@@ -25,6 +25,15 @@ ff -f lavfi -i "color=0xC02020:s=640x720:r=30:d=1[l];color=0x808080:s=640x720:r=
   -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc \
   -x265-params "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" hdr_hlg.mp4
 
+# 色くらべ用（赤・緑・青・肌色の帯）。スマホによって色の決まり（規格）が違うので、種類ごとに作る
+colors() { # 名前 行列 範囲 ffmpegの色の印
+  ff -f lavfi -i "color=0xC83232:s=320x720:r=30:d=1[a];color=0x32A050:s=320x720:r=30:d=1[b];color=0x3246C8:s=320x720:r=30:d=1[c];color=0xE0AC8A:s=320x720:r=30:d=1[d];[a][b][c][d]hstack=4,format=gbrp,scale=out_color_matrix=$2:out_range=$3,format=$4,noise=alls=4:allf=t" \
+    -c:v libx264 -preset ultrafast -b:v 12M "${@:5}" "$1"
+}
+colors color_709.mp4 bt709 tv yuv420p -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv
+colors color_601.mp4 bt601 tv yuv420p -color_primaries smpte170m -color_trc smpte170m -colorspace smpte170m -color_range tv
+colors color_601_full.mp4 bt601 pc yuvj420p -color_primaries smpte170m -color_trc smpte170m -colorspace smpte170m -color_range pc
+
 # 途中でちぎれた、壊れた動画
 head -c 200000 wide_1080p60.mp4 > broken.mp4
 ls -la

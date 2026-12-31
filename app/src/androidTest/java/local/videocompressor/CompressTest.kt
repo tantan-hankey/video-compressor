@@ -1,16 +1,22 @@
 package local.videocompressor
 
 import android.graphics.Color
+import android.graphics.SurfaceTexture
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
+import android.view.Surface
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.security.MessageDigest
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.async
@@ -29,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -47,6 +54,49 @@ class CompressTest {
 
     private fun source(name: String) = File(context.filesDir, name).apply {
         testAssets.open(name).use { input -> outputStream().use { input.copyTo(it) } }
+    }
+
+    private fun frame(uri: Uri) = MediaMetadataRetriever().run {
+        setDataSource(context, uri)
+        getFrameAtTime(500_000)!!.also { release() }
+    }
+
+    /** アプリも Media3 も通さず、Android の機能だけで1コマ読んでみる。だめなら理由を返す */
+    private fun decodeWithoutApp(file: File): String? {
+        val extractor = MediaExtractor().apply { setDataSource(file.path); selectTrack(0) }
+        val format = extractor.getTrackFormat(0)
+        val name = decoders.getDecoderInfos(format.getString(MediaFormat.KEY_MIME)!!, false, false).first().name
+        val texture = SurfaceTexture(false)
+        val surface = Surface(texture)
+        val codec = MediaCodec.createByCodecName(name)
+        try {
+            codec.configure(format, surface, null, 0)
+            codec.start()
+            val info = MediaCodec.BufferInfo()
+            val end = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < end) {
+                val input = codec.dequeueInputBuffer(10_000)
+                if (input >= 0) {
+                    val size = extractor.readSampleData(codec.getInputBuffer(input)!!, 0)
+                    if (size < 0) return "終わりまで1コマも出なかった（$name）"
+                    codec.queueInputBuffer(input, 0, size, extractor.sampleTime, 0)
+                    extractor.advance()
+                }
+                val output = codec.dequeueOutputBuffer(info, 10_000)
+                if (output >= 0) {
+                    codec.releaseOutputBuffer(output, true)
+                    return null
+                }
+            }
+            return "10秒待っても1コマも出なかった（$name）"
+        } catch (e: IllegalStateException) {
+            return "$name: $e"
+        } finally {
+            codec.release()
+            surface.release()
+            texture.release()
+            extractor.release()
+        }
     }
 
     private fun hash(file: File) = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toList()
@@ -111,13 +161,13 @@ class CompressTest {
 
     /** HDR：最後までできて、色が崩れない（左半分が赤、右半分が灰色の動画） */
     @Test fun hdr() {
+        val problem = decodeWithoutApp(source("hdr_hlg.mp4"))
+        Log.i("CompressTest", "HDRをアプリなしで読む：${problem ?: "できた"}")
+        assumeTrue("この仮想スマホは、アプリを通さなくても HDR を読み取れない：$problem", problem == null)
         val r = compress("hdr_hlg.mp4", Preset.CLEAN)
         assertEquals(Hdr.HLG, r.before.hdr)
         assertEquals(1280 to 720, r.after.width to r.after.height)
-        val frame = MediaMetadataRetriever().run {
-            setDataSource(context, r.uri)
-            getFrameAtTime(500_000)!!.also { release() }
-        }
+        val frame = frame(r.uri)
         val red = frame.getPixel(320, 360)
         val gray = frame.getPixel(960, 360)
         Log.i("CompressTest", "HDR→${r.after.hdr} 赤=${Integer.toHexString(red)} 灰=${Integer.toHexString(gray)}")
@@ -125,6 +175,24 @@ class CompressTest {
         val levels = listOf(Color.red(gray), Color.green(gray), Color.blue(gray))
         assertTrue("灰色に色がつかない", levels.max() - levels.min() <= 12)
         assertTrue("暗すぎず、白飛びもしない", levels.average() in 70.0..210.0)
+    }
+
+    /** 色の決まりが違う動画でも、圧縮の前とあとで色が変わらない */
+    @Test fun colors() {
+        val wrong = mutableListOf<String>()
+        for (name in listOf("color_709.mp4", "color_601.mp4", "color_601_full.mp4")) {
+            val after = frame(compress(name, Preset.CLEAN).uri)
+            val before = frame(Uri.fromFile(File(context.filesDir, name)))
+            listOf("赤", "緑", "青", "肌色").forEachIndexed { i, label ->
+                val a = before.getPixel(160 + 320 * i, 360)
+                val b = after.getPixel(160 + 320 * i, 360)
+                val gap = maxOf(abs(Color.red(a) - Color.red(b)), abs(Color.green(a) - Color.green(b)), abs(Color.blue(a) - Color.blue(b)))
+                val line = "$name $label ${Integer.toHexString(a)}→${Integer.toHexString(b)} 差$gap"
+                Log.i("CompressTest", "色くらべ $line")
+                if (gap > 12) wrong += line
+            }
+        }
+        assertEquals("色が変わった", emptyList<String>(), wrong)
     }
 
     /** 壊れた動画は日本語の理由つきで失敗し、何も残らない */
