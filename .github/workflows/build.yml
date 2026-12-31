@@ -1,0 +1,118 @@
+name: APK を作る
+
+on:
+  push:
+    branches: [main]
+    # 説明文だけの変更では新しい版を作らない
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 仮想スマホの上で、本当に圧縮してみる（鍵は使わない）
+  device-test:
+    name: 仮想スマホで試す
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+      - name: テスト用の動画を作る
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          tools/make_test_videos.sh
+      - name: 仮想スマホを速く動かせるようにする
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 先に組み立てておく
+        run: gradle --no-daemon assembleDebug assembleDebugAndroidTest
+      - name: 圧縮のテスト
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 6000M
+          script: gradle --no-daemon connectedDebugAndroidTest
+
+  apk:
+    name: APK を作って置く
+    needs: device-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14.3
+
+      - name: 署名の鍵を用意する（Secrets から）
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::署名の鍵が Secrets に登録されていません（KEYSTORE_BASE64 と KEYSTORE_PASSWORD）"
+            exit 1
+          fi
+          # 貼り付けたときに空白や改行が混ざっても大丈夫なように取り除く
+          KEYSTORE_PASSWORD="$(printf %s "$KEYSTORE_PASSWORD" | tr -d ' \r\n')"
+          echo "::add-mask::$KEYSTORE_PASSWORD"
+          printf %s "$KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "KEY_ALIAS=videocompressor"
+            echo "KEY_PASSWORD=$KEYSTORE_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: 計算のテストと組み立て
+        run: gradle --no-daemon testDebugUnitTest assembleRelease
+
+      - name: 署名と許可を確かめる
+        env:
+          # 鍵の指紋（公開してよい情報）。鍵を取り違えていないかを確かめる
+          EXPECTED_CERT_SHA256: 31099f49332e5f438eff92c5ec50753f5879d13e082bfd0f403dacaaf402c96d
+        run: |
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          cp app/build/outputs/apk/release/app-release.apk video-compressor.apk
+          "$BT/apksigner" verify --print-certs video-compressor.apk | tee signer.txt
+          grep -qi "SHA-256 digest: $EXPECTED_CERT_SHA256" signer.txt || { echo "::error::署名の鍵が違います"; exit 1; }
+          "$BT/aapt2" dump permissions video-compressor.apk | tee permissions.txt
+          if grep -q "android.permission" permissions.txt; then echo "::error::要らない許可が付いています"; exit 1; fi
+          ls -la video-compressor.apk
+
+      - name: Releases に置く
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="v0.1.$BUILD_NUMBER"
+          gh release create "$VERSION" video-compressor.apk --target "$GITHUB_SHA" --title "お試し版 $VERSION" --notes "$(git log -1 --pretty=%s)"
+
+      - name: 鍵の一時ファイルを消す
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"

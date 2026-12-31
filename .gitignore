@@ -1,0 +1,34 @@
+# ビルドの生成物
+build/
+.gradle/
+.kotlin/
+local.properties
+*.apk
+*.aab
+captures/
+.idea/
+*.iml
+.DS_Store
+
+# 署名の鍵とパスワード（絶対にコミットしない）
+*.jks
+*.keystore
+*.p12
+*.base64
+keystore*
+signing*
+
+# 写真・動画（このリポジトリは公開。テスト用の動画も入れず、毎回その場で作る）
+*.[mM][pP]4
+*.[mM]4[vV]
+*.[mM][oO][vV]
+*.[wW][eE][bB][mM]
+*.3[gG][pP]
+*.[mM][kK][vV]
+*.[aA][vV][iI]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[gG][iI][fF]
+*.[wW][eE][bB][pP]
+*.[hH][eE][iI][cCfF]

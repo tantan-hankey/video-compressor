@@ -1,0 +1,30 @@
+#!/bin/bash
+# テスト用の動画（模様と音だけ）をその場で作る。できた動画はリポジトリには入れない
+set -euo pipefail
+OUT="$(cd "$(dirname "$0")/.." && pwd)/app/build/test-videos"
+mkdir -p "$OUT"
+cd "$OUT"
+ff() { ffmpeg -hide_banner -loglevel error -y "$@"; }
+
+# 横向き 1080p 60fps、音あり、データ量が多め
+ff -f lavfi -i "testsrc2=s=1920x1080:r=60:d=2" -f lavfi -i "sine=440:r=48000:d=2" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 40M -minrate 40M -maxrate 40M -bufsize 40M -x264-params nal-hrd=cbr \
+  -c:a aac -b:a 128k -shortest wide_1080p60.mp4
+
+# 縦持ちで撮った動画と同じ作り（中身は横向きで、「90度回して見せる」という印つき）
+ff -f lavfi -i "testsrc2=s=1920x1080:r=30:d=2" -f lavfi -i "sine=440:r=48000:d=2" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -b:v 20M -c:a aac -b:a 128k -shortest tmp.mp4
+ff -display_rotation 90 -i tmp.mp4 -c copy tall_1080p30.mp4
+rm tmp.mp4
+
+# 小さくて音の無い動画
+ff -f lavfi -i "testsrc2=s=640x360:r=30:d=2" -c:v libx264 -pix_fmt yuv420p -b:v 3M small_noaudio.mp4
+
+# HDR（HLG、10ビット）
+ff -f lavfi -i "testsrc2=s=1280x720:r=30:d=1" -c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -b:v 10M -tag:v hvc1 \
+  -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc \
+  -x265-params "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" hdr_hlg.mp4
+
+# 途中でちぎれた、壊れた動画
+head -c 200000 wide_1080p60.mp4 > broken.mp4
+ls -la
