@@ -191,7 +191,7 @@ class VideoCompressor(
         val transformer = Transformer.Builder(context)
             .setAssetLoaderFactory(DefaultAssetLoaderFactory(context, decoderFactory, Clock.DEFAULT, null))
             .setVideoMimeType(attempt.mime)
-            .setEncoderFactory(encoderFactory)
+            .setEncoderFactory(LimitedRangeEncoderFactory(encoderFactory))
             .setMaxDelayBetweenMuxerSamplesMs(STALL_LIMIT_MS)
             .build()
 
