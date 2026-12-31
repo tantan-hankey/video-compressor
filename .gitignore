@@ -32,3 +32,7 @@ signing*
 *.[gG][iI][fF]
 *.[wW][eE][bB][pP]
 *.[hH][eE][iI][cCfF]
+
+# テストのときの画面の写し
+screenshots/
+__pycache__/

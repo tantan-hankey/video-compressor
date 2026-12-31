@@ -40,8 +40,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: 先に組み立てておく
-        run: gradle --no-daemon assembleDebug assembleDebugAndroidTest
-      - name: 圧縮のテスト
+        run: |
+          # ここで使うのは、その場かぎりの仮の鍵
+          keytool -genkeypair -keystore "$RUNNER_TEMP/temp.jks" -alias temp -keyalg EC -validity 1 -dname CN=temp -storepass temporary
+          export KEYSTORE_FILE="$RUNNER_TEMP/temp.jks" KEYSTORE_PASSWORD=temporary KEY_ALIAS=temp KEY_PASSWORD=temporary
+          gradle --no-daemon assembleDebug assembleDebugAndroidTest assembleRelease
+      - name: 圧縮のテストと、通しの操作
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -49,7 +53,14 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disk-size: 6000M
-          script: gradle --no-daemon connectedDebugAndroidTest
+          script: tools/ci_device_test.sh
+      - name: 画面の写しを残す（模様だけのテスト動画）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+          retention-days: 7
 
   apk:
     name: APK を作って置く
