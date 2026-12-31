@@ -1,16 +1,11 @@
 package local.videocompressor
 
 import android.graphics.Color
-import android.graphics.SurfaceTexture
-import android.media.MediaCodec
-import android.media.MediaExtractor
-import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
-import android.view.Surface
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -61,43 +56,13 @@ class CompressTest {
         getFrameAtTime(500_000)!!.also { release() }
     }
 
-    /** アプリも Media3 も通さず、Android の機能だけで1コマ読んでみる。だめなら理由を返す */
-    private fun decodeWithoutApp(file: File): String? {
-        val extractor = MediaExtractor().apply { setDataSource(file.path); selectTrack(0) }
-        val format = extractor.getTrackFormat(0)
-        val name = decoders.getDecoderInfos(format.getString(MediaFormat.KEY_MIME)!!, false, false).first().name
-        val texture = SurfaceTexture(false)
-        val surface = Surface(texture)
-        val codec = MediaCodec.createByCodecName(name)
-        try {
-            codec.configure(format, surface, null, 0)
-            codec.start()
-            val info = MediaCodec.BufferInfo()
-            val end = System.currentTimeMillis() + 10_000
-            while (System.currentTimeMillis() < end) {
-                val input = codec.dequeueInputBuffer(10_000)
-                if (input >= 0) {
-                    val size = extractor.readSampleData(codec.getInputBuffer(input)!!, 0)
-                    if (size < 0) return "終わりまで1コマも出なかった（$name）"
-                    codec.queueInputBuffer(input, 0, size, extractor.sampleTime, 0)
-                    extractor.advance()
-                }
-                val output = codec.dequeueOutputBuffer(info, 10_000)
-                if (output >= 0) {
-                    codec.releaseOutputBuffer(output, true)
-                    return null
-                }
-            }
-            return "10秒待っても1コマも出なかった（$name）"
-        } catch (e: IllegalStateException) {
-            return "$name: $e"
-        } finally {
-            codec.release()
-            surface.release()
-            texture.release()
-            extractor.release()
-        }
+    private fun plainColors(name: String, mime: String, xs: List<Int>): List<Int> {
+        val decoder = decoders.getDecoderInfos(mime, false, false).first().name
+        return PlainDecoder.colors(source(name), decoder, 1280, 720, xs)
     }
+
+    private fun gap(a: Int, b: Int) =
+        maxOf(abs(Color.red(a) - Color.red(b)), abs(Color.green(a) - Color.green(b)), abs(Color.blue(a) - Color.blue(b)))
 
     private fun hash(file: File) = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toList()
 
@@ -161,7 +126,7 @@ class CompressTest {
 
     /** HDR：最後までできて、色が崩れない（左半分が赤、右半分が灰色の動画） */
     @Test fun hdr() {
-        val problem = decodeWithoutApp(source("hdr_hlg.mp4"))
+        val problem = runCatching { plainColors("hdr_hlg.mp4", "video/hevc", listOf(320, 960)) }.exceptionOrNull()
         Log.i("CompressTest", "HDRをアプリなしで読む：${problem ?: "できた"}")
         assumeTrue("この仮想スマホは、アプリを通さなくても HDR を読み取れない：$problem", problem == null)
         val r = compress("hdr_hlg.mp4", Preset.CLEAN)
@@ -183,13 +148,15 @@ class CompressTest {
         for (name in listOf("color_709.mp4", "color_601.mp4", "color_601_full.mp4")) {
             val after = frame(compress(name, Preset.CLEAN).uri)
             val before = frame(Uri.fromFile(File(context.filesDir, name)))
+            val xs = List(4) { 160 + 320 * it }
+            val plain = plainColors(name, "video/avc", xs)
             listOf("赤", "緑", "青", "肌色").forEachIndexed { i, label ->
-                val a = before.getPixel(160 + 320 * i, 360)
-                val b = after.getPixel(160 + 320 * i, 360)
-                val gap = maxOf(abs(Color.red(a) - Color.red(b)), abs(Color.green(a) - Color.green(b)), abs(Color.blue(a) - Color.blue(b)))
-                val line = "$name $label ${Integer.toHexString(a)}→${Integer.toHexString(b)} 差$gap"
+                val a = before.getPixel(xs[i], 360)
+                val b = after.getPixel(xs[i], 360)
+                val line = "$name $label ${Integer.toHexString(a)}→${Integer.toHexString(b)} 差${gap(a, b)}、アプリなし ${Integer.toHexString(plain[i])} 差${gap(plain[i], b)}"
                 Log.i("CompressTest", "色くらべ $line")
-                if (gap > 12) wrong += line
+                // 仮想スマホの画像処理そのものが色を変える動画では、アプリなしで読んだ色と比べる
+                if (gap(a, b) > 12 && gap(plain[i], b) > 12) wrong += line
             }
         }
         assertEquals("色が変わった", emptyList<String>(), wrong)
